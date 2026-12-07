@@ -18,6 +18,15 @@ Measured with SPEED.COM on a Philips NMS 8245, from the internet (https):
 | ESP-01 WiFi, this firmware | 37 KB/s | ~880 ms |
 | The USB cable, this firmware | 77 KB/s, steady | 860 ms the first time, then 240 ms (the https session is reused) |
 
+| --- | --- |
+|---|---|
+| <img width="1600" height="900" alt="1  PicoVerse USB" src="https://github.com/user-attachments/assets/96b0a109-3e11-4b64-9964-5115d46c5cc6" /> | <img width="1600" height="900" alt="2  PicoVerse Wifi" src="https://github.com/user-attachments/assets/20c2fee7-d524-4129-8201-c8628926549a" /> |
+
+| --- | --- |
+|---|---|
+| <img width="1600" height="900" alt="3  MSXPico+ Wifi" src="https://github.com/user-attachments/assets/399f8089-61ad-40cf-9df5-8ad188089665" /> | <img width="1600" height="900" alt="4 RSS" src="https://github.com/user-attachments/assets/54d622e8-1f85-40b7-8a6e-7dfa810829e0" /> |
+
+
 ## How it works
 
 * **The cartridge is the network card.** The RP2350 is a USB CDC-NCM device
