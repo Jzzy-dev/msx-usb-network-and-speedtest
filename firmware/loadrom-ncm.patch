@@ -1,0 +1,334 @@
+PicoVerse USB network adapter - by JZZY & CLAUDE 2026 (CC BY-NC-SA 4.0)
+The changes to LoadROM (msx-picoverse-public, commit d03ab87) for the USB network build.
+
+diff -ruN '--exclude=build' '--exclude=build-ncm' '--exclude=lib' '--exclude=ncm' '--exclude=dist' upstream/2350/software/loadrom.pio/pico/loadrom/CMakeLists.txt work-loadrom/CMakeLists.txt
+--- a/2350/software/loadrom.pio/pico/loadrom/CMakeLists.txt	2026-12-07 15:18:41.039904643 +0100
++++ b/2350/software/loadrom.pio/pico/loadrom/CMakeLists.txt	2026-12-07 15:30:33.699934632 +0100
+@@ -30,6 +30,15 @@
+ set(PICO_BOARD pimoroni_pga2350 CACHE STRING "Board type")
+ # set(PICO_COPY_TO_RAM 1)
+ 
++# PICOVERSE_NCM: the USB port is a network adapter (CDC-NCM, lib_pico_usb) and the WiFi
++# modes answer the ESP-01's requests themselves (ncm/ncm_esp.c). No TinyUSB, so no USB
++# storage in this build.
++option(PICOVERSE_NCM "USB network adapter instead of the ESP-01" OFF)
++set(LIB_PICO_USB_PATH "${CMAKE_CURRENT_LIST_DIR}/lib/lib_pico_usb" CACHE PATH "lib_pico_usb checkout")
++if (PICOVERSE_NCM)
++    set(SKIP_TINYUSB 1)
++endif()
++
+ # Pull in Raspberry Pi Pico SDK (must be before project)
+ include(pico_sdk_import.cmake)
+ 
+@@ -48,8 +57,14 @@
+ # add_compile_options(-O3)
+ 
+ # Add executable. Default name is the project name, version 0.1
++if (PICOVERSE_NCM)
++    set(LOADROM_USB_SOURCES ncm/ncm_esp.c ncm/ncm_esp_pico.c)
++else()
++    set(LOADROM_USB_SOURCES ${PICO_SDK_PATH}/lib/tinyusb/src/tusb.c)
++endif()
++
+ add_executable(loadrom 
+-    ${PICO_SDK_PATH}/lib/tinyusb/src/tusb.c
++    ${LOADROM_USB_SOURCES}
+     loadrom.c 
+     audio/emu2212.c
+     audio/emu2149.c
+@@ -80,10 +95,24 @@
+     hardware_dma
+     hardware_pio
+     hardware_uart
+-    tinyusb_board
+-    tinyusb_host
+     no-OS-FatFS-SD-SDIO-SPI-RPi-Pico)
+ 
++if (PICOVERSE_NCM)
++    add_subdirectory(${LIB_PICO_USB_PATH}/lib_pico_usb lib_pico_usb)
++    target_include_directories(loadrom BEFORE PRIVATE ${CMAKE_CURRENT_LIST_DIR}/ncm)
++    target_link_libraries(loadrom pico_usb_ncm_lwip pico_lwip_mbedtls pico_mbedtls)
++    target_compile_definitions(loadrom PRIVATE
++        PICOVERSE_NCM=1
++        PICO_USB_NCM_LWIPOPTS_EXTRA="ncm_lwipopts.h"
++        PICO_USB_MAX_CLASS_INSTANCES=1
++        PICO_USB_NCM_NTB_IN_SIZE=4096
++        PICO_USB_NCM_NTB_OUT_SIZE=4096
++        PICO_USB_NCM_TX_QUEUE_SIZE=4096)
++    target_link_options(loadrom PRIVATE "-Wl,--print-memory-usage")
++else()
++    target_link_libraries(loadrom tinyusb_board tinyusb_host)
++endif()
++
+ target_compile_definitions(loadrom PRIVATE
+     PICO_AUDIO_I2S_PIO=0
+ )
+diff -ruN '--exclude=build' '--exclude=build-ncm' '--exclude=lib' '--exclude=ncm' '--exclude=dist' upstream/2350/software/loadrom.pio/pico/loadrom/audio/emu2413.c work-loadrom/audio/emu2413.c
+--- a/2350/software/loadrom.pio/pico/loadrom/audio/emu2413.c	2026-12-07 15:18:41.039964197 +0100
++++ b/2350/software/loadrom.pio/pico/loadrom/audio/emu2413.c	2026-12-07 15:29:48.797888115 +0100
+@@ -219,6 +219,12 @@
+                               dB2(19.875), dB2(20.250), dB2(20.625), dB2(21.000)};
+ 
+ static uint32_t tll_table[8 * 16][1 << TL_BITS][4];
++
++uint8_t *emu2413_spare_ram(size_t *size)
++{
++  *size = sizeof(tll_table);
++  return (uint8_t *)tll_table;
++}
+ static int32_t rks_table[8 * 2][2];
+ 
+ static OPLL_PATCH null_patch = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+diff -ruN '--exclude=build' '--exclude=build-ncm' '--exclude=lib' '--exclude=ncm' '--exclude=dist' upstream/2350/software/loadrom.pio/pico/loadrom/audio/emu2413.h work-loadrom/audio/emu2413.h
+--- a/2350/software/loadrom.pio/pico/loadrom/audio/emu2413.h	2026-12-07 15:18:41.039964197 +0100
++++ b/2350/software/loadrom.pio/pico/loadrom/audio/emu2413.h	2026-12-07 15:29:48.798233314 +0100
+@@ -130,6 +130,11 @@
+ } OPLL;
+ 
+ OPLL *OPLL_new(uint32_t clk, uint32_t rate);
++
++/* PicoVerse: the TL table (128 KB) is only used once OPLL_new() ran; the NCM network
++   uses its RAM when MSX-MUSIC is off. */
++#include <stddef.h>
++uint8_t *emu2413_spare_ram(size_t *size);
+ void OPLL_delete(OPLL *);
+ 
+ void OPLL_reset(OPLL *);
+diff -ruN '--exclude=build' '--exclude=build-ncm' '--exclude=lib' '--exclude=ncm' '--exclude=dist' upstream/2350/software/loadrom.pio/pico/loadrom/loadrom.c work-loadrom/loadrom.c
+--- a/2350/software/loadrom.pio/pico/loadrom/loadrom.c	2026-12-07 15:18:41.039964197 +0100
++++ b/2350/software/loadrom.pio/pico/loadrom/loadrom.c	2026-12-07 18:33:18.879621804 +0100
+@@ -39,6 +39,9 @@
+ #include "storage/sunrise_sd.h"
+ #include "storage/flash_sd.h"
+ #include "memory/c2_emu.h"
++#ifdef PICOVERSE_NCM
++#include "ncm/ncm_esp.h"
++#endif
+ 
+ // -----------------------------------------------------------------------
+ // PIO bus context
+@@ -259,6 +262,9 @@
+ 
+ static inline void __not_in_flash_func(wifi_service_rx)(void)
+ {
++#ifdef PICOVERSE_NCM
++    return;     // no UART: core 1 (ncm_esp.c) fills its own ring
++#endif
+     if (!wifi_uart_ready)
+     {
+         return;
+@@ -298,6 +304,12 @@
+     {
+         return;
+     }
++#ifdef PICOVERSE_NCM
++    // No ESP-01: core 1 answers its requests over the USB network (ncm_esp.c)
++    wifi_f2_state = 0xFFu;
++    wifi_uart_ready = true;
++    return;
++#endif
+ 
+     // Initialise hardware UART1 on GPIO38 (TX) / GPIO39 (RX). Both pins
+     // need GPIO_FUNC_UART_AUX (FUNCSEL=11) on RP2350B; the default
+@@ -334,6 +346,11 @@
+ 
+     if (cmd == 20u)
+     {
++#ifdef PICOVERSE_NCM
++        ncm_esp_clear();
++        wifi_rx_underrun = false;
++        return;
++#endif
+         wifi_reset_fifo();
+         wifi_pio_tx_reset();
+         wifi_pio_rx_reset();
+@@ -343,6 +360,15 @@
+ static inline uint8_t __not_in_flash_func(wifi_status_read)(void)
+ {
+     wifi_uart_init_once();
++#ifdef PICOVERSE_NCM
++    {
++        uint8_t st = WIFI_STATUS_QUICK_RX | WIFI_STATUS_FREE_BITS | 0x20u;   // 20h: the read window
++        if (ncm_esp_rx_ready()) st |= WIFI_STATUS_RX_READY;
++        if (ncm_esp_rx_full()) st |= WIFI_STATUS_RX_FULL;
++        if (wifi_rx_underrun) { st |= WIFI_STATUS_UNDERRUN; wifi_rx_underrun = false; }
++        return st;
++    }
++#endif
+     wifi_service_rx();
+ 
+     uint8_t status = WIFI_STATUS_QUICK_RX | WIFI_STATUS_FREE_BITS;
+@@ -374,6 +400,16 @@
+     wifi_uart_init_once();
+ 
+     uint8_t data;
++#ifdef PICOVERSE_NCM
++    if (ncm_esp_get(&data)) return data;
++    {
++        uint32_t until = time_us_32() + WIFI_QUICK_WAIT_US;
++        while ((int32_t)(time_us_32() - until) < 0)
++            if (ncm_esp_get(&data)) return data;
++    }
++    wifi_rx_underrun = true;
++    return 0xFFu;
++#endif
+     wifi_service_rx();
+     if (wifi_pop_rx_byte(&data))
+     {
+@@ -409,6 +445,10 @@
+     if (addr == WIFI_MEM_DATA_ADDR)
+     {
+         wifi_uart_init_once();
++#ifdef PICOVERSE_NCM
++        ncm_esp_put(data);
++        return true;
++#endif
+         uart_putc_raw(WIFI_UART_INSTANCE, (char)data);
+         wifi_tx_busy_deadline_us = time_us_32() + wifi_uart_frame_time_us();
+         return true;
+@@ -417,6 +457,22 @@
+     return false;
+ }
+ 
++#ifdef PICOVERSE_NCM
++// The WiFi BIOS runs from the cartridge, and every byte the Z80 fetches waits for core 0.
++// From flash that can be a cache miss (core 1 runs the network from flash too); from RAM
++// it never is. It goes after the cached Nextor ROM in rom_sram, or at its start when the
++// ROM is not cached.
++static const uint8_t *wifi_rom_to_ram(const uint8_t *rom_base, uint32_t available_length, const uint8_t *flash_copy)
++{
++    uint8_t *dst = NULL;
++    if (rom_base == rom_sram) { if (available_length + WIFI_ROM_SIZE <= CACHE_SIZE) dst = rom_sram + available_length; }
++    else if (rom_cached_size == 0u) dst = rom_sram;     // (not when partly cached)
++    if (!dst) return flash_copy;
++    memcpy(dst, flash_copy, WIFI_ROM_SIZE);
++    return dst;
++}
++#endif
++
+ static inline uint8_t __not_in_flash_func(wifi_read_rom_byte)(const uint8_t *wifi_rom_base, uint16_t addr)
+ {
+     uint32_t rel = (uint32_t)(addr - 0x4000u);
+@@ -442,6 +498,14 @@
+     {
+         return wifi_status_read();
+     }
++#ifdef PICOVERSE_NCM
++    // the read window of the patched BIOS (ESP8266P-NCM.ROM): every read in 7000h-77FFh
++    // gives the next received byte, so TCP_RCV copies with LDIR
++    if (addr >= 0x7000u && addr < 0x7800u)
++    {
++        return wifi_data_read();
++    }
++#endif
+ 
+     return wifi_read_rom_byte(wifi_rom_base, addr);
+ }
+@@ -2252,6 +2316,9 @@
+     uint32_t available_length;
+     prepare_sunrise_mapper_rom_source(offset, cache_enable, &rom_base, &available_length);
+     const uint8_t *wifi_rom_base = rom + offset + available_length;
++#ifdef PICOVERSE_NCM
++    wifi_rom_base = wifi_rom_to_ram(rom_base, available_length, wifi_rom_base);
++#endif
+ 
+     static sunrise_ide_t ide;
+     sunrise_ide_init(&ide);
+@@ -4368,6 +4435,9 @@
+     uint32_t available_length;
+     prepare_sunrise_mapper_rom_source(offset, cache_enable, &rom_base, &available_length);
+     const uint8_t *wifi_rom_base = rom + offset + available_length;
++#ifdef PICOVERSE_NCM
++    wifi_rom_base = wifi_rom_to_ram(rom_base, available_length, wifi_rom_base);
++#endif
+ 
+     static sunrise_ide_t ide;
+     sunrise_ide_init(&ide);
+diff -ruN '--exclude=build' '--exclude=build-ncm' '--exclude=lib' '--exclude=ncm' '--exclude=dist' upstream/2350/software/loadrom.pio/pico/loadrom/storage/sunrise_ide.c work-loadrom/storage/sunrise_ide.c
+--- a/2350/software/loadrom.pio/pico/loadrom/storage/sunrise_ide.c	2026-12-07 15:18:41.041891643 +0100
++++ b/2350/software/loadrom.pio/pico/loadrom/storage/sunrise_ide.c	2026-12-07 15:35:49.307449591 +0100
+@@ -20,9 +20,16 @@
+ #include <string.h>
+ #include "pico/stdlib.h"
+ #include "pico/sync.h"
++#ifndef PICOVERSE_NCM
+ #include "bsp/board.h"
+ #include "tusb.h"
+ #include "class/msc/msc_host.h"
++#else
++// PicoVerse NCM build: the USB port is a network adapter (lib_pico_usb), no USB host
++typedef struct { uint8_t vendor_id[8]; uint8_t product_id[16]; uint8_t product_rev[4]; } scsi_inquiry_resp_t;
++#define CFG_TUH_MEM_SECTION
++#define TU_ATTR_ALIGNED(x) __attribute__((aligned(x)))
++#endif
+ #include "sunrise_ide.h"
+ 
+ // -----------------------------------------------------------------------
+@@ -41,7 +48,9 @@
+ // Block I/O buffers — aligned for DMA.
+ // usb_read_buffer is 4096 bytes to accommodate devices with 4K native sectors.
+ // Each USB read fetches one native block; we extract the correct 512-byte slice.
++#ifndef PICOVERSE_NCM
+ CFG_TUH_MEM_SECTION TU_ATTR_ALIGNED(4) static uint8_t usb_read_buffer[4096];
++#endif
+ TU_ATTR_ALIGNED(4) uint8_t usb_write_buffer[512];
+ 
+ // Pending request flags (set by Core 0/IDE handler, cleared by Core 1)
+@@ -564,6 +573,7 @@
+     return false;  // Not an IDE address — return ROM data
+ }
+ 
++#ifndef PICOVERSE_NCM
+ // -----------------------------------------------------------------------
+ // USB MSC callbacks (called from TinyUSB on Core 1)
+ // -----------------------------------------------------------------------
+@@ -646,6 +656,8 @@
+     return true;
+ }
+ 
++#endif // PICOVERSE_NCM
++
+ // -----------------------------------------------------------------------
+ // USB task loop (runs on Core 1)
+ // -----------------------------------------------------------------------
+@@ -678,6 +690,14 @@
+     }
+ }
+ 
++#ifdef PICOVERSE_NCM
++void __not_in_flash_func(sunrise_usb_task)(void)
++{
++    // no USB storage in this build; the network still runs (sunrise_sd.c's hook)
++    extern void sunrise_core1_idle(void);
++    while (true) { service_scc_audio(); sunrise_core1_idle(); }
++}
++#else
+ void __not_in_flash_func(sunrise_usb_task)(void)
+ {
+     // Initialize TinyUSB host stack
+@@ -858,3 +878,4 @@
+         }
+     }
+ }
++#endif // PICOVERSE_NCM
+diff -ruN '--exclude=build' '--exclude=build-ncm' '--exclude=lib' '--exclude=ncm' '--exclude=dist' upstream/2350/software/loadrom.pio/pico/loadrom/storage/sunrise_sd.c work-loadrom/storage/sunrise_sd.c
+--- a/2350/software/loadrom.pio/pico/loadrom/storage/sunrise_sd.c	2026-12-07 15:18:41.041891643 +0100
++++ b/2350/software/loadrom.pio/pico/loadrom/storage/sunrise_sd.c	2026-12-07 15:29:48.796856061 +0100
+@@ -124,6 +124,9 @@
+     sd_ide_ctx = ide;
+ }
+ 
++// Called on every pass of core 1's loop; the NCM build runs the network here.
++void __attribute__((weak)) sunrise_core1_idle(void) {}
++
+ void __not_in_flash_func(sunrise_sd_task)(void)
+ {
+     // Initialise SD card via SPI
+@@ -162,6 +165,7 @@
+     while (true)
+     {
+         service_scc_audio();
++        sunrise_core1_idle();
+ 
+         if (sd_ide_ctx == NULL)
+             continue;
