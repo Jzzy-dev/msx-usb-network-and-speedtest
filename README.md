@@ -68,6 +68,24 @@ Measured with SPEED.COM on a Philips NMS 8245, from the internet (https):
 No USB storage in this firmware: the port is the network. Settings from the WiFi BIOS's F1
 menu (auto clock, time zone) are kept until power-off.
 
+## PicoVerse 2040 (RP2040): network only — not tested on hardware yet
+
+`bin/PICOVERSE2040-NCM-NETWORK.UF2` turns a PicoVerse 2040 into a network cartridge: the same
+WiFi BIOS (TCP/IP UNAPI, with the receive window and the boot line) and the same network code
+over the USB cable. What is different from the 2350:
+
+* **No disk on this cartridge.** The 2040's USB port is its only one, and its Nextor uses it
+  for a USB stick. Here the port is the network, so Nextor, MSX-DOS and your programs come from
+  another cartridge or drive. (RSS.ROM also runs without a disk, but then has no RSS.INI.)
+* **No WiFi.** The 2040 has no ESP-01: without the cable there is no network.
+* **https is slower to set up.** The RP2040 (Cortex-M0+) has no fast multiply instruction, so
+  the first connection to a site may take a few seconds; reused sessions stay quick.
+* Download speed should be close to the 2350's: the MSX is the limit.
+
+Flash the UF2, put the cartridge in a free slot, set up Windows' connection sharing as below,
+and boot from your usual disk. One firmware, no LoadROM tool needed. Source: `firmware2040/`
+(the bus programs are the PicoVerse 2040's).
+
 ## SPEED.COM
 
 The network's speed as MSX programs get it, through the TCP/IP UNAPI (any UNAPI network:
@@ -99,8 +117,9 @@ for the PC, against http and https servers on the same lwIP (664 checks).
 | `firmware/loadrom-ncm.patch` | the changes to LoadROM: the WiFi bridge to core 1, the read window, the BIOS in RAM, no TinyUSB |
 | `firmware/ncm/` | the ESP-01's requests answered with lwIP/mbedTLS over USB, the switch to the ESP-01, the status page |
 | `wifi-bios/` | the two BIOS patches and the script that applies them |
+| `firmware2040/` | the PicoVerse 2040's network-only firmware (the BIOS from RAM, the ports, the read window; core 1 runs `firmware/ncm`) |
 | `speed/` | SPEED.COM's source and build |
-| `bin/` | UF2s, the LoadROM tool, the patched BIOS, SPEED.COM |
+| `bin/` | UF2s (2350 and 2040), the LoadROM tool, the patched BIOS, SPEED.COM |
 
 ## Credits and licence
 

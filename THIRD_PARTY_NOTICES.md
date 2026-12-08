@@ -87,6 +87,10 @@ https://github.com/cristianoag/msx-picoverse-public by Cristiano Goncalves. CC B
 firmware/loadrom-ncm.patch changes it; the firmware built from it stays under that licence,
 non-commercial; commercial use needs the author's permission (see that project's README).
 
+The PicoVerse 2040 firmware (firmware2040/) uses the PicoVerse 2040's bus programs
+(msx_bus.pio, copied unchanged), its pin layout and its pico_sdk_import.cmake, by the same
+author, under the same licence.
+
 ## ESP8266 UNAPI WiFi BIOS and firmware protocol
 
 The WiFi BIOS (ESP8266P.ROM, in msx-picoverse-public) and the ESP-01 firmware whose request

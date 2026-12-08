@@ -3,7 +3,8 @@
 #
 # Builds everything in bin/ from the sources here and the projects it builds on:
 #   the firmware (LoadROM of msx-picoverse-public + firmware/loadrom-ncm.patch + firmware/ncm),
-#   the WiFi BIOS with its patches (wifi-bios/), the LoadROM tool with both inside, and the UF2s.
+#   the WiFi BIOS with its patches (wifi-bios/), the LoadROM tool with both inside, the UF2s,
+#   and the PicoVerse 2040's network-only firmware (firmware2040/).
 #
 # Needs: git, cmake, ninja, gcc, python3, arm-none-eabi-gcc (14.2), sjasmplus,
 #        PICO_SDK_PATH (Raspberry Pi Pico SDK 2.3.1, with lib/lwip, lib/mbedtls),
@@ -77,6 +78,12 @@ gcc -O1 -w -DAPP_VERSION=\"v2.80-ncm\" "$T/loadrom.c" -o "$W/loadrom-ncm"
 if [ -n "$MINGW_GCC" ]; then
     "$MINGW_GCC" -O1 -w -DAPP_VERSION=\"v2.80-ncm\" "$T/loadrom.c" -o "$OUT/loadrom-ncm.exe"
 fi
+
+# ---- the PicoVerse 2040: a network-only firmware with the BIOS inside
+cmake -S "$HERE/firmware2040" -B "$W/build2040" -G Ninja -DPICO_SDK_PATH="$PICO_SDK_PATH" \
+      -DLIB_PICO_USB_PATH="$W/lib_pico_usb" -DBIOS_ROM="$OUT/ESP8266P-NCM.ROM" -DCMAKE_BUILD_TYPE=Release >/dev/null
+ninja -C "$W/build2040" | tail -4
+cp "$W/build2040/picoverse2040_net.uf2" "$OUT/PICOVERSE2040-NCM-NETWORK.UF2"
 
 # ---- the UF2s
 (cd "$OUT" && "$W/loadrom-ncm" -s1 -w -o PICOVERSE-NCM-NEXTOR.UF2 >/dev/null &&
